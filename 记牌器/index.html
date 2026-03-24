@@ -1,0 +1,719 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>专业掼蛋记牌器 (花色+算牌版)</title>
+    <style>
+        :root {
+            /* 极简主基调：白与灰 */
+            --bg: #f8fafc; 
+            --panel: #ffffff; 
+            --border: #e2e8f0;
+            --text: #0f172a; 
+            --dim: #64748b;
+            
+            /* 核心四色 */
+            --spade: #000000;   /* ♠ 黑桃: 黑色 */
+            --heart: #e11d48;   /* ♥ 红桃: 红色 */
+            --club: #16a34a;    /* ♣ 梅花: 绿色 */
+            --diamond: #2563eb; /* ♦ 方块: 蓝色 */
+            
+            /* 关键提示色 */
+            --gold: #d97706;    /* 级牌高亮: 深金色 */
+            --wild: #9333ea;    /* 逢人配: 沉稳的紫色 */
+        }
+        * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+        body { font-family: system-ui, sans-serif; background: var(--bg); color: var(--text); margin: 0; padding: 0; display: flex; flex-direction: column; height: 100vh; }
+        
+        /* 顶部控制台 (缩小尺寸释放竖向空间) */
+        .header { padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; z-index: 10; }
+        .controls select { background: var(--bg); color: var(--text); border: 2px solid var(--border); padding: 4px 10px; border-radius: 6px; font-weight: 900; font-size: 18px; outline: none; }
+        .btn-group button { background: var(--bg); color: var(--text); border: 1px solid var(--border); padding: 6px 14px; border-radius: 6px; margin-left: 8px; font-weight: 900; font-size: 15px; cursor: pointer; }
+        .btn-group .undo { background: #0f172a; color: white; border-color: #0f172a; }
+        
+        /* 威胁提示区 */
+        .threat-container { background: var(--panel); border-bottom: 1px solid var(--border); padding: 12px 15px; display: flex; flex-direction: column; gap: 10px; }
+        .threat-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+        .threat-tab { padding: 6px 14px; background: #f1f5f9; border: 1px solid transparent; border-radius: 8px; color: #475569; font-weight: 900; font-size: 16px; cursor: pointer; transition: 0.1s; user-select: none; }
+        .threat-tab:active { transform: scale(0.95); }
+        .threat-tab.active { background: #0f172a; color: white; }
+        .threat-tab.disabled { opacity: 0.4; pointer-events: none; background: transparent; border-color: var(--border); }
+        
+        .threat-details { font-size: 15px; color: var(--text); background: #f8fafc; padding: 10px; border-radius: 8px; min-height: 48px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; border: 1px solid var(--border); }
+        .detail-item { display: inline-flex; align-items: center; justify-content: center; padding: 4px 10px; background: var(--panel); border: 1px solid #cbd5e1; border-radius: 6px; font-weight: 900; color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,0.02); }
+
+        /* 总张数看板 UI (完美 5x3 矩阵，极致放大版) */
+        .summary-board { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; padding-bottom: 16px; border-bottom: 2px solid var(--border); margin-bottom: 12px; }
+        .summary-item { display: flex; flex-direction: column; align-items: center; background: var(--panel); border: 1px solid #cbd5e1; border-radius: 10px; box-shadow: 0 4px 8px rgba(0,0,0,0.06); cursor: pointer; transition: transform 0.1s; }
+        .summary-item:active { transform: scale(0.92); }
+        .summary-item .r { font-size: 20px; font-weight: 900; color: #111827; background: #fef08a; width: 100%; text-align: center; padding: 6px 0; border-bottom: 1px solid #fde047; border-radius: 9px 9px 0 0; }
+        .summary-item .c { font-size: 34px; font-weight: 900; color: #1e293b; padding: 6px 0; }
+        .summary-item.zero { opacity: 0.3; box-shadow: none; border-color: var(--border); }
+        .summary-item.zero .r { background: #f1f5f9; color: var(--dim); border-bottom-color: var(--border); }
+        .summary-item.is-rank { border-color: var(--gold); box-shadow: 0 0 0 2px var(--gold); }
+        .summary-item.is-rank .r { background: var(--gold); color: #ffffff; border-bottom-color: var(--gold); }
+        /* 移除了原本固定的 .summary-item.is-rank .c 红色样式，改由JS动态控制 */
+
+        /* 记牌网格 (无表头，更纯粹) */
+        .grid-container { flex: 1; overflow-y: auto; padding-bottom: 20px; background: var(--bg); }
+        table { width: 100%; border-collapse: collapse; text-align: center; table-layout: fixed; }
+        td { border-bottom: 1px solid var(--border); padding: 2px; }
+        
+        /* 数字卡片容器 */
+        .cell-btn { width: 100%; height: 46px; background: var(--panel); border: 1px solid var(--border); border-radius: 6px; display: flex; align-items: center; justify-content: center; position: relative; overflow: hidden; cursor: pointer; transition: 0.1s; box-shadow: 0 1px 2px rgba(0,0,0,0.02); }
+        .cell-btn:active { transform: scale(0.95); opacity: 0.8; }
+        .cell-btn.zero { opacity: 0.25; box-shadow: none; }
+        
+        /* 花色背景 (实色，作为卡片内部的大图标) */
+        .suit-watermark { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); font-size: 54px; line-height: 1; opacity: 1; pointer-events: none; user-select: none; z-index: 1; }
+        /* 确保数字浮在图标上方，强制纯白并增加微弱阴影提升对比度 */
+        .val-text { position: relative; z-index: 2; font-weight: 900; color: #ffffff; text-shadow: 0 1px 2px rgba(0,0,0,0.4); }
+        
+        /* 快捷键黑底白字重塑 */
+        .rank-btn { background: #0f172a; border-color: #0f172a; color: #ffffff; flex-direction: column; gap: 0px; box-shadow: 0 2px 4px rgba(0,0,0,0.15); }
+        .rank-btn:active { background: #1e293b; border-color: #1e293b; }
+        .rank-btn span { font-size: 11px; font-weight: normal; color: #94a3b8; line-height: 1; margin-bottom: 2px; z-index: 2;}
+        .rank-btn div { font-size: 28px; line-height: 1; font-weight: 900; color: #ffffff; z-index: 2;}
+
+        /* 原有文字颜色映射 */
+        .s-S { color: var(--spade); } .s-H { color: var(--heart); } .s-C { color: var(--club); } .s-D { color: var(--diamond); }
+        
+        /* 恢复单元格白底，将实色专门赋予内部的花色图标 */
+        .cell-btn.s-S, .cell-btn.s-H, .cell-btn.s-C, .cell-btn.s-D { background: var(--panel); border-color: var(--border); }
+        .cell-btn.s-S .suit-watermark { color: var(--spade); }
+        .cell-btn.s-H .suit-watermark { color: var(--heart); }
+        .cell-btn.s-C .suit-watermark { color: var(--club); }
+        .cell-btn.s-D .suit-watermark { color: var(--diamond); }
+        
+        .is-rank-row { background: #fffbeb; }
+        /* 逢人配边框调整为金色内发光，避免覆盖实色背景 */
+        .is-wild { border: 2px solid #fde047 !important; box-shadow: 0 0 0 2px #fde047 inset, 0 0 8px var(--heart) !important; }
+
+        /* 快捷牌型 Modal */
+        .modal-overlay { position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(15, 23, 42, 0.7); display: none; justify-content: center; align-items: center; z-index: 100; backdrop-filter: blur(2px); }
+        .modal-content { background: var(--panel); border-radius: 16px; width: 96%; max-width: 450px; padding: 20px; box-shadow: 0 10px 25px rgba(0,0,0,0.2); max-height: 90vh; overflow-y: auto; display: flex; flex-direction: column; }
+        .modal-header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border); padding-bottom: 12px; margin-bottom: 15px; }
+        .modal-title { font-size: 22px; font-weight: 900; color: var(--text); }
+        .close-btn { background: #f1f5f9; border: none; font-size: 22px; width: 40px; height: 40px; border-radius: 50%; cursor: pointer; font-weight: bold; display: flex; align-items: center; justify-content: center; color: var(--dim); }
+
+        .combo-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+        .combo-btn { background: var(--panel); border: 2px solid var(--border); padding: 16px 10px; border-radius: 10px; font-size: 20px; font-weight: 900; color: var(--text); cursor: pointer; text-align: center; }
+        .combo-btn:active { background: #f1f5f9; transform: scale(0.96); }
+        .combo-btn.full-width { grid-column: 1 / -1; background: #f8fafc; border-color: var(--border); color: var(--text); }
+        
+        /* 精确卡槽 UI */
+        .slots-container { display: flex; flex-direction: column; gap: 8px; margin-bottom: 15px; }
+        .card-slot { display: flex; align-items: center; background: #f8fafc; border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
+        .slot-rank { font-size: 26px; font-weight: 900; color: var(--text); width: 45px; text-align: center; border-right: 1px solid var(--border); margin-right: 10px; }
+        .slot-opts { display: flex; flex: 1; gap: 6px; }
+        .opt-btn { flex: 1; padding: 10px 0; text-align: center; border: 2px solid var(--border); border-radius: 6px; font-size: 20px; font-weight: bold; cursor: pointer; background: var(--panel); transition: 0.1s; display: flex; justify-content: center; align-items: center; }
+        .opt-btn:active { transform: scale(0.9); }
+        
+        /* 选中状态高亮 */
+        .opt-btn.s-S { color: var(--spade); } .opt-btn.s-S.active { background: var(--spade); color: white; border-color: var(--spade); }
+        .opt-btn.s-H { color: var(--heart); } .opt-btn.s-H.active { background: var(--heart); color: white; border-color: var(--heart); }
+        .opt-btn.s-C { color: var(--club); }  .opt-btn.s-C.active { background: var(--club); color: white; border-color: var(--club); }
+        .opt-btn.s-D { color: var(--diamond);} .opt-btn.s-D.active { background: var(--diamond); color: white; border-color: var(--diamond); }
+        .opt-btn.s-W { color: var(--wild); font-size: 15px; } .opt-btn.s-W.active { background: var(--wild); color: white; border-color: var(--wild); }
+
+        .pair-selector-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 15px; }
+        .pair-opt-btn { background: var(--panel); border: 1px solid var(--border); padding: 12px 0; border-radius: 8px; font-size: 22px; font-weight: bold; color: var(--text); cursor: pointer; }
+        
+        /* 自定义 Toast 提示框 */
+        #toastBox { position: fixed; top: 20px; left: 50%; transform: translateX(-50%); background: rgba(15, 23, 42, 0.9); color: white; padding: 12px 24px; border-radius: 8px; font-size: 15px; font-weight: bold; z-index: 9999; opacity: 0; pointer-events: none; transition: opacity 0.3s; box-shadow: 0 4px 12px rgba(0,0,0,0.15); }
+    </style>
+</head>
+<body>
+
+<div class="header">
+    <div class="controls">
+        <span style="color: var(--dim); font-size: 15px; font-weight: bold;">级牌:</span>
+        <select id="rankSelect" onchange="changeRank()">
+            <option value="2">2</option><option value="3">3</option><option value="4">4</option>
+            <option value="5">5</option><option value="6">6</option><option value="7">7</option>
+            <option value="8">8</option><option value="9">9</option><option value="10">10</option>
+            <option value="J">J</option><option value="Q">Q</option><option value="K">K</option>
+            <option value="A">A</option>
+        </select>
+    </div>
+    <div class="btn-group">
+        <button class="undo" onclick="undo()">撤销</button>
+        <button onclick="initGame()">重置</button>
+    </div>
+</div>
+
+<div class="threat-container" id="threatBoard">
+    <!-- JS 动态注入分类看板 -->
+</div>
+
+<div class="grid-container">
+    <table>
+        <!-- 使用 colgroup 维持原本列宽比例 -->
+        <colgroup>
+            <col style="width: 28%;">
+            <col style="width: 18%;">
+            <col style="width: 18%;">
+            <col style="width: 18%;">
+            <col style="width: 18%;">
+        </colgroup>
+        <tbody id="cardTable">
+            <!-- JS 生成 -->
+        </tbody>
+    </table>
+</div>
+
+<!-- 快捷牌型输入弹窗 -->
+<div class="modal-overlay" id="comboModal" onclick="closeComboModal(event)">
+    <div class="modal-content" id="modalContentBody" onclick="event.stopPropagation()">
+        <!-- JS 动态注入分步菜单 -->
+    </div>
+</div>
+
+<div id="toastBox">提示信息</div>
+
+<script>
+    const RANKS = ['A', 'K', 'Q', 'J', '10', '9', '8', '7', '6', '5', '4', '3', '2'];
+    const SUITS = ['S', 'H', 'C', 'D']; 
+    const SUIT_ICONS = {'S':'♠', 'H':'♥', 'C':'♣', 'D':'♦'};
+    
+    // 序列保持从小到大，渲染时翻转
+    const STRAIGHT_SEQS = [
+        ['10','J','Q','K','A'], ['9','10','J','Q','K'], ['8','9','10','J','Q'],
+        ['7','8','9','10','J'], ['6','7','8','9','10'], ['5','6','7','8','9'],
+        ['4','5','6','7','8'], ['3','4','5','6','7'], ['2','3','4','5','6'],
+        ['A','2','3','4','5']
+    ];
+    const WOOD_SEQS = [
+        ['Q','K','A'], ['J','Q','K'], ['10','J','Q'], ['9','10','J'],
+        ['8','9','10'], ['7','8','9'], ['6','7','8'], ['5','6','7'],
+        ['4','5','6'], ['3','4','5'], ['2','3','4'], ['A','2','3']
+    ];
+    const STEEL_SEQS = [
+        ['K','A'], ['Q','K'], ['J','Q'], ['10','J'], ['9','10'],
+        ['8','9'], ['7','8'], ['6','7'], ['5','6'], ['4','5'],
+        ['3','4'], ['2','3'], ['A','2']
+    ];
+
+    // 核心改动：移除了冗余的"对子"和"三条"
+    const THREAT_TYPES = [
+        { id: 'wood', name: '木板' },
+        { id: 'steel', name: '钢板' },
+        { id: 'straight', name: '顺子' },
+        { id: 'bomb', name: '炸弹' },
+        { id: 'sf', name: '同花顺' }
+    ];
+
+    let state = {};
+    let historyStack = [];
+    let currentRank = '2';
+
+    let threatData = {};
+    let activeThreatTab = null; 
+
+    let pendingCards = [];     
+    let slotSelections = [];   
+
+    // 自定义提示框
+    let toastTimeout;
+    function showToast(msg) {
+        const tb = document.getElementById('toastBox');
+        tb.innerHTML = msg;
+        tb.style.opacity = '1';
+        clearTimeout(toastTimeout);
+        toastTimeout = setTimeout(() => { tb.style.opacity = '0'; }, 2500);
+    }
+
+    function initGame() {
+        state = { Jokers: { JB: 2, JS: 2 }, Cards: {} };
+        RANKS.forEach(r => {
+            state.Cards[r] = { S: 2, H: 2, C: 2, D: 2, U: 0 };
+        });
+        historyStack = [];
+        render();
+    }
+
+    function changeRank() {
+        currentRank = document.getElementById('rankSelect').value;
+        render();
+    }
+
+    // 点击数字：从2->1->0循环（解决误点问题）
+    function clickCard(rank, suit) {
+        saveState();
+        if (state.Cards[rank][suit] > 0) {
+            state.Cards[rank][suit]--;
+        } else {
+            state.Cards[rank][suit] = 2; 
+        }
+        render();
+        vibrate();
+    }
+
+    // 新增：点击总看板进行极速盲扣 (产生疑项)
+    function clickSummaryCard(rank) {
+        saveState();
+        if (rank === 'JB' || rank === 'JS') {
+            if (state.Jokers[rank] > 0) {
+                state.Jokers[rank]--;
+            } else {
+                state.Jokers[rank] = 2; // 王牌归零后重置为2
+            }
+        } else {
+            let total = state.Cards[rank].S + state.Cards[rank].H + state.Cards[rank].C + state.Cards[rank].D - state.Cards[rank].U;
+            if (total > 0) {
+                state.Cards[rank].U++; // 正常扣除：记为疑项
+            } else {
+                state.Cards[rank] = { S: 2, H: 2, C: 2, D: 2, U: 0 }; // 归零再点：整列满血复活为8张
+            }
+        }
+        render();
+        vibrate();
+    }
+
+    function saveState() {
+        historyStack.push(JSON.stringify(state));
+        if (historyStack.length > 50) historyStack.shift();
+    }
+
+    function undo() {
+        if (historyStack.length > 0) {
+            state = JSON.parse(historyStack.pop());
+            render();
+        }
+    }
+
+    function vibrate() {
+        if (window.navigator && window.navigator.vibrate) window.navigator.vibrate(30);
+    }
+
+    /* -----------------------------------------------------
+       全新引擎：精确定位每一张牌的独立卡槽系统
+       ----------------------------------------------------- */
+
+    function openComboModal(rank) {
+        const modal = document.getElementById('comboModal');
+        const content = document.getElementById('modalContentBody');
+        
+        let html = `
+            <div class="modal-header">
+                <div class="modal-title">1. 选择牌型: <span style="font-size:28px;">${rank}</span></div>
+                <button class="close-btn" onclick="closeComboModal()">×</button>
+            </div>
+            <div class="combo-grid" id="comboBtnGrid">
+                <button class="combo-btn" onclick="goToDetailedSlots(['${rank}','${rank}'], '一对 (2张)')">一对 (2张)</button>
+                <button class="combo-btn" onclick="goToDetailedSlots(['${rank}','${rank}','${rank}'], '三条 (3张)')">三条 (3张)</button>
+                <button class="combo-btn full-width" onclick="goToStep_FullHouse('${rank}')">🏠 三带二 (需再选对子)</button>
+                
+                <div style="grid-column: 1 / -1; border: 1px solid var(--border); border-radius: 10px; background: #f8fafc; padding: 12px; display: flex; flex-direction: column; gap: 8px;">
+                    <div style="color: var(--text); font-weight: 900; font-size: 16px; text-align: center;">🧨 炸弹 (选择张数)</div>
+                    <div style="display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px;">
+                        <button class="combo-btn" style="padding: 10px 0; font-size: 18px;" onclick="goToDetailedSlots(['${rank}','${rank}','${rank}','${rank}'], '4线炸弹')">4</button>
+                        <button class="combo-btn" style="padding: 10px 0; font-size: 18px;" onclick="goToDetailedSlots(['${rank}','${rank}','${rank}','${rank}','${rank}'], '5线炸弹')">5</button>
+                        <button class="combo-btn" style="padding: 10px 0; font-size: 18px;" onclick="goToDetailedSlots(['${rank}','${rank}','${rank}','${rank}','${rank}','${rank}'], '6线炸弹')">6</button>
+                        <button class="combo-btn" style="padding: 10px 0; font-size: 18px;" onclick="goToDetailedSlots(['${rank}','${rank}','${rank}','${rank}','${rank}','${rank}','${rank}'], '7线炸弹')">7</button>
+                        <button class="combo-btn" style="padding: 10px 0; font-size: 18px;" onclick="goToDetailedSlots(['${rank}','${rank}','${rank}','${rank}','${rank}','${rank}','${rank}','${rank}'], '8线炸弹')">8</button>
+                    </div>
+                </div>
+        `;
+        
+        let straightSeq = STRAIGHT_SEQS.find(s => s[0] === rank);
+        if(straightSeq) {
+            let revStraight = [...straightSeq].reverse();
+            html += `<button class="combo-btn full-width" onclick="goToDetailedSlots(${JSON.stringify(revStraight).replace(/"/g, "'")}, '顺子')">📏 顺子 (${revStraight.join('-')})</button>`;
+        }
+        
+        let woodSeq = WOOD_SEQS.find(s => s[0] === rank);
+        if(woodSeq) {
+            let revWood = [...woodSeq].reverse();
+            let woodCards = revWood.reduce((acc, r) => acc.concat([r, r]), []);
+            html += `<button class="combo-btn full-width" onclick="goToDetailedSlots(${JSON.stringify(woodCards).replace(/"/g, "'")}, '木板')">🪵 木板 (${revWood[0]}${revWood[0]}-${revWood[1]}${revWood[1]}-${revWood[2]}${revWood[2]})</button>`;
+        }
+        
+        let steelSeq = STEEL_SEQS.find(s => s[0] === rank);
+        if(steelSeq) {
+            let revSteel = [...steelSeq].reverse();
+            let steelCards = revSteel.reduce((acc, r) => acc.concat([r, r, r]), []);
+            html += `<button class="combo-btn full-width" onclick="goToDetailedSlots(${JSON.stringify(steelCards).replace(/"/g, "'")}, '钢板')">🛡️ 钢板 (${revSteel[0]}${revSteel[0]}${revSteel[0]}-${revSteel[1]}${revSteel[1]}${revSteel[1]})</button>`;
+        }
+        
+        html += `</div>`;
+        content.innerHTML = html;
+        modal.style.display = 'flex';
+    }
+
+    function goToStep_FullHouse(mainRank) {
+        const content = document.getElementById('modalContentBody');
+        let html = `
+            <div class="modal-header">
+                <div class="modal-title">🏠 三带二: <span style="font-size:24px;">${mainRank}${mainRank}${mainRank}</span> + ?</div>
+                <button class="close-btn" onclick="closeComboModal()">×</button>
+            </div>
+            <div style="text-align:center; color:var(--dim); font-weight:bold;">请选择带了哪一对：</div>
+            <div class="pair-selector-grid">
+        `;
+        
+        RANKS.forEach(r => {
+            if (r !== mainRank) {
+                html += `<button class="pair-opt-btn" onclick="goToDetailedSlots(['${mainRank}','${mainRank}','${mainRank}','${r}','${r}'], '三带二')">${r}${r}</button>`;
+            }
+        });
+
+        html += `
+            </div>
+            <button class="combo-btn full-width" onclick="openComboModal('${mainRank}')" style="margin-top:15px; background: transparent; border: none; color: var(--dim); font-size: 14px;">← 返回</button>
+        `;
+        content.innerHTML = html;
+    }
+
+    function goToDetailedSlots(ranksArray, title) {
+        pendingCards = ranksArray;
+        slotSelections = new Array(ranksArray.length).fill(null); 
+        renderStep2UI(title);
+    }
+
+    function renderStep2UI(title) {
+        let content = document.getElementById('modalContentBody');
+        
+        let pool = JSON.parse(JSON.stringify(state));
+        let conflicts = false;
+
+        slotSelections.forEach((sel, idx) => {
+            let rank = pendingCards[idx];
+            if (sel) {
+                if (sel === 'W') { 
+                    pool.Cards[currentRank]['H']--;
+                } else {
+                    pool.Cards[rank][sel]--;
+                }
+            } else {
+                pool.Cards[rank].U++;
+            }
+        });
+        
+        RANKS.forEach(r => {
+            let t = pool.Cards[r].S + pool.Cards[r].H + pool.Cards[r].C + pool.Cards[r].D - pool.Cards[r].U;
+            if (t < 0) conflicts = true;
+            if (pool.Cards[r].S < 0 || pool.Cards[r].H < 0 || pool.Cards[r].C < 0 || pool.Cards[r].D < 0 || pool.Cards[currentRank]['H'] < 0) conflicts = true;
+        });
+
+        let html = `
+            <div class="modal-header">
+                <div class="modal-title">2. 指定花色: <span style="font-size:22px;">${title}</span></div>
+                <button class="close-btn" onclick="closeComboModal()">×</button>
+            </div>
+            <div class="slots-container">
+        `;
+
+        pendingCards.forEach((rank, idx) => {
+            let sel = slotSelections[idx];
+
+            let localPool = JSON.parse(JSON.stringify(pool));
+            if (sel) {
+                if (sel === 'W') localPool.Cards[currentRank]['H']++;
+                else localPool.Cards[rank][sel]++;
+            } else {
+                localPool.Cards[rank].U--;
+            }
+
+            let sCount = localPool.Cards[rank]['S'];
+            let hCount = localPool.Cards[rank]['H'];
+            let cCount = localPool.Cards[rank]['C'];
+            let dCount = localPool.Cards[rank]['D'];
+            let wCount = localPool.Cards[currentRank]['H']; 
+            let uCount = localPool.Cards[rank]['U'];
+            
+            let localTotal = sCount + hCount + cCount + dCount - uCount;
+            let canSelectNatural = localTotal > 0;
+            
+            let currentRankTotal = localPool.Cards[currentRank]['S'] + localPool.Cards[currentRank]['H'] + localPool.Cards[currentRank]['C'] + localPool.Cards[currentRank]['D'] - localPool.Cards[currentRank]['U'];
+            let canSelectWild = (wCount > 0 && currentRankTotal > 0);
+            
+            let isRankMatch = (rank === currentRank);
+
+            html += `<div class="card-slot">
+                        <div class="slot-rank">${rank}</div>
+                        <div class="slot-opts">`;
+
+            let optionsAdded = 0;
+            if (sCount > 0 && canSelectNatural) { html += `<div class="opt-btn s-S ${sel==='S'?'active':''}" onclick="setSlotSuit(${idx}, 'S', '${title}')">♠</div>`; optionsAdded++; }
+            if (hCount > 0 && !isRankMatch && canSelectNatural) { html += `<div class="opt-btn s-H ${sel==='H'?'active':''}" onclick="setSlotSuit(${idx}, 'H', '${title}')">♥</div>`; optionsAdded++; }
+            if (cCount > 0 && canSelectNatural) { html += `<div class="opt-btn s-C ${sel==='C'?'active':''}" onclick="setSlotSuit(${idx}, 'C', '${title}')">♣</div>`; optionsAdded++; }
+            if (dCount > 0 && canSelectNatural) { html += `<div class="opt-btn s-D ${sel==='D'?'active':''}" onclick="setSlotSuit(${idx}, 'D', '${title}')">♦</div>`; optionsAdded++; }
+            if (wCount > 0 && canSelectWild) { html += `<div class="opt-btn s-W ${sel==='W'?'active':''}" onclick="setSlotSuit(${idx}, 'W', '${title}')">🃏配</div>`; optionsAdded++; }
+
+            if (optionsAdded === 0) {
+                 html += `<div style="color:red; font-size:12px; font-weight:bold; align-self:center;">无可分配花色</div>`;
+            }
+
+            html += `</div></div>`;
+        });
+
+        html += `</div>`;
+        
+        html += `
+            <div class="combo-grid" style="grid-template-columns: 1fr; gap: 10px; margin-top: 5px;">
+                <button class="combo-btn full-width" onclick="confirmMixedSlots()" 
+                    style="background: ${conflicts ? '#f1f5f9' : '#0f172a'}; 
+                           border-color: ${conflicts ? '#e2e8f0' : '#0f172a'}; 
+                           color: ${conflicts ? '#94a3b8' : '#ffffff'};" 
+                    ${conflicts ? 'disabled' : ''}>
+                    ✅ 确认提交 <span style="font-size: 14px; font-weight: normal; opacity: 0.8;">(未选槽位将记为疑牌)</span>
+                </button>
+                <button class="combo-btn full-width" onclick="openComboModal('${pendingCards[0]}')" style="background: transparent; border: none; color: var(--dim); font-size: 14px; padding: 5px; margin-top: -5px;">
+                    ← 返回重选牌型
+                </button>
+            </div>
+        `;
+        content.innerHTML = html;
+    }
+
+    function setSlotSuit(idx, suitStr, title) {
+        if (slotSelections[idx] === suitStr) {
+            slotSelections[idx] = null; 
+        } else {
+            slotSelections[idx] = suitStr; 
+        }
+        renderStep2UI(title); 
+    }
+
+    function closeComboModal(e) {
+        if (!e || e.target.id === 'comboModal') {
+            document.getElementById('comboModal').style.display = 'none';
+        }
+    }
+
+    function confirmMixedSlots() {
+        let tempState = JSON.parse(JSON.stringify(state));
+        let success = true;
+
+        slotSelections.forEach((sel, idx) => {
+            let rank = pendingCards[idx];
+            if (sel) {
+                if (sel === 'W') {
+                    tempState.Cards[currentRank]['H']--;
+                } else {
+                    tempState.Cards[rank][sel]--;
+                }
+            } else {
+                tempState.Cards[rank].U++;
+            }
+        });
+
+        RANKS.forEach(r => {
+            let t = tempState.Cards[r].S + tempState.Cards[r].H + tempState.Cards[r].C + tempState.Cards[r].D - tempState.Cards[r].U;
+            if (t < 0) success = false;
+            if (tempState.Cards[r].S < 0 || tempState.Cards[r].H < 0 || tempState.Cards[r].C < 0 || tempState.Cards[r].D < 0 || tempState.Cards[currentRank]['H'] < 0) success = false;
+        });
+
+        if (!success) {
+            showToast("⚠️ 扣除失败：剩余牌数透支或发生冲突！");
+            return;
+        }
+
+        saveState();
+        state = tempState;
+        document.getElementById('comboModal').style.display = 'none';
+        render();
+        vibrate();
+    }
+
+    /* -----------------------------------------------------
+       全新架构：分类查看 (Tab栏) 威胁看板 
+       ----------------------------------------------------- */
+
+    function switchThreatTab(tabId) {
+        if (activeThreatTab === tabId) {
+            activeThreatTab = null;
+        } else {
+            activeThreatTab = tabId;
+        }
+        renderThreatBoard();
+    }
+
+    function calculateThreats() {
+        let wildCount = state.Cards[currentRank]['H']; 
+        
+        let getNaturalCount = (rank) => {
+            let total = state.Cards[rank].S + state.Cards[rank].H + state.Cards[rank].C + state.Cards[rank].D - state.Cards[rank].U;
+            return Math.max(0, rank === currentRank ? total - wildCount : total);
+        };
+
+        // 核心改动：清理初始化数据
+        threatData = { wood: [], steel: [], straight: [], bomb: [], sf: [] };
+
+        let bombs = {8:[], 7:[], 6:[], 5:[], 4:[]};
+        RANKS.forEach(r => {
+            let total = state.Cards[r].S + state.Cards[r].H + state.Cards[r].C + state.Cards[r].D - state.Cards[r].U;
+            let maxPossible = r === currentRank ? total : Math.min(8, getNaturalCount(r) + wildCount);
+            
+            // 核心改动：直接去除了原先对 >=2 和 >=3 的计算入库
+            if (maxPossible >= 4) bombs[maxPossible].push(r);
+        });
+        
+        if (state.Jokers.JB === 2 && state.Jokers.JS === 2) {
+            threatData.bomb.push('👑 四大天王');
+        }
+        for(let i=8; i>=4; i--) {
+            if(bombs[i].length > 0) threatData.bomb.push(`🧨 ${i}线: ${bombs[i].join(', ')}`);
+        }
+
+        WOOD_SEQS.forEach(seq => {
+            let missing = 0;
+            seq.forEach(r => missing += Math.max(0, 2 - getNaturalCount(r)));
+            if (missing <= wildCount) threatData.wood.push(`${seq[2]}-${seq[0]}`);
+        });
+
+        STEEL_SEQS.forEach(seq => {
+            let missing = 0;
+            seq.forEach(r => missing += Math.max(0, 3 - getNaturalCount(r)));
+            if (missing <= wildCount) threatData.steel.push(`${seq[1]}-${seq[0]}`);
+        });
+
+        STRAIGHT_SEQS.forEach(seq => {
+            let missing = 0;
+            seq.forEach(r => missing += Math.max(0, 1 - getNaturalCount(r)));
+            if (missing <= wildCount) threatData.straight.push(`${seq[4]}-${seq[0]}`);
+        });
+
+        SUITS.forEach(suit => {
+            STRAIGHT_SEQS.forEach(seq => {
+                let missing = 0; let hasReal = false;
+                seq.forEach(card => {
+                    let isWild = (card === currentRank && suit === 'H');
+                    if (!isWild) {
+                        if (state.Cards[card][suit] === 0) missing++;
+                        else hasReal = true;
+                    }
+                });
+                if (missing <= wildCount && hasReal) {
+                    threatData.sf.push(`<span class="s-${suit}">${SUIT_ICONS[suit]}</span> ${seq[4]}-${seq[0]}`);
+                }
+            });
+        });
+    }
+
+    function renderThreatBoard() {
+        const board = document.getElementById('threatBoard');
+        
+        if (activeThreatTab && (!threatData[activeThreatTab] || threatData[activeThreatTab].length === 0)) {
+            activeThreatTab = null;
+        }
+
+        let summaryHtml = `<div class="summary-board">`;
+        
+        let rankCount = state.Cards[currentRank].S + state.Cards[currentRank].H + state.Cards[currentRank].C + state.Cards[currentRank].D - state.Cards[currentRank].U;
+        // 核心改动：红桃(逢人配)数量大于0时数字标红，消耗完后变回普通黑色
+        let wildColor = state.Cards[currentRank].H > 0 ? 'var(--heart)' : '#1e293b';
+
+        summaryHtml += `
+            <div class="summary-item ${rankCount === 0 ? 'zero' : ''} is-rank" onclick="clickSummaryCard('${currentRank}')">
+                <div class="r">${currentRank}</div>
+                <div class="c" style="color: ${wildColor};">${rankCount}</div>
+            </div>
+        `;
+        
+        summaryHtml += `
+            <div class="summary-item ${state.Jokers.JB === 0 ? 'zero' : ''}" onclick="clickSummaryCard('JB')">
+                <div class="r" style="color:var(--heart);">大王</div>
+                <div class="c">${state.Jokers.JB}</div>
+            </div>
+            <div class="summary-item ${state.Jokers.JS === 0 ? 'zero' : ''}" onclick="clickSummaryCard('JS')">
+                <div class="r" style="color:var(--spade);">小王</div>
+                <div class="c">${state.Jokers.JS}</div>
+            </div>
+        `;
+        RANKS.forEach(r => {
+            if (r === currentRank) return; 
+            
+            let count = state.Cards[r].S + state.Cards[r].H + state.Cards[r].C + state.Cards[r].D - state.Cards[r].U;
+            summaryHtml += `
+                <div class="summary-item ${count === 0 ? 'zero' : ''}" onclick="clickSummaryCard('${r}')">
+                    <div class="r">${r}</div>
+                    <div class="c">${count}</div>
+                </div>
+            `;
+        });
+        summaryHtml += `</div>`;
+
+        let tabsHtml = `<div class="threat-tabs">`;
+        THREAT_TYPES.forEach(t => {
+            let count = threatData[t.id].length;
+            let isDisabled = count === 0;
+            let isActive = activeThreatTab === t.id;
+            tabsHtml += `<div class="threat-tab ${isActive ? 'active' : ''} ${isDisabled ? 'disabled' : ''}" onclick="switchThreatTab('${t.id}')">${t.name}</div>`;
+        });
+        tabsHtml += `</div>`;
+
+        let detailsHtml = ``;
+        if (activeThreatTab) {
+            detailsHtml += `<div class="threat-details">`;
+            detailsHtml += threatData[activeThreatTab].map(item => `<span class="detail-item">${item}</span>`).join('');
+            detailsHtml += `</div>`;
+        }
+
+        board.innerHTML = summaryHtml + tabsHtml + detailsHtml;
+    }
+
+    /* ----------------------------------------------------- */
+
+    function render() {
+        const tbody = document.getElementById('cardTable');
+        tbody.innerHTML = '';
+
+        // 核心改动：将当前选定的级牌提取，并强制置于数组最前方
+        let displayRanks = [currentRank, ...RANKS.filter(r => r !== currentRank)];
+
+        displayRanks.forEach(r => {
+            const tr = document.createElement('tr');
+            if (r === currentRank) tr.className = 'is-rank-row';
+            
+            let html = `
+                <td>
+                    <div class="cell-btn rank-btn" onclick="openComboModal('${r}')">
+                        <span>⚡ 快捷</span>
+                        <div>${r}</div>
+                    </div>
+                </td>
+            `;
+            
+            SUITS.forEach(suit => {
+                const count = state.Cards[r][suit];
+                const uCount = state.Cards[r].U;
+                const isWild = (r === currentRank && suit === 'H');
+                
+                let valHtml = '';
+                if (count > 0) {
+                    if (uCount > 0) {
+                        let minPoss = Math.max(0, count - uCount);
+                        valHtml = `<span class="val-text"><span style="font-size:22px;">${count}</span><span style="font-size:12px; opacity:0.7;">/${minPoss}</span></span>`;
+                    } else {
+                        valHtml = `<span class="val-text" style="font-size:22px;">${count}</span>`;
+                    }
+                } else {
+                    valHtml = `<span class="val-text" style="font-size:22px;">0</span>`;
+                }
+
+                const cellClass = `cell-btn s-${suit} ${count === 0 ? 'zero' : ''} ${isWild ? 'is-wild' : ''}`;
+                
+                // 核心改动：在单元格内注入水印
+                html += `<td>
+                            <div class="${cellClass}" onclick="clickCard('${r}', '${suit}')">
+                                <div class="suit-watermark">${SUIT_ICONS[suit]}</div>
+                                ${valHtml}
+                            </div>
+                         </td>`;
+            });
+            
+            tr.innerHTML = html;
+            tbody.appendChild(tr);
+        });
+
+        calculateThreats();
+        renderThreatBoard();
+    }
+
+    initGame();
+</script>
+</body>
+</html>
